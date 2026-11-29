@@ -1,0 +1,51 @@
+# tviptv — Ulusal kanallar için otomatik IPTV listesi (Termux)
+
+İnternette herkese açık paylaşılan listelerden (iptv-org, Free-TV) yalnızca
+Türkiye'nin **ulusal** kanallarını seçer, her kanal için **çalışan** bir yayın
+adresi bulur ve listeyi TV stick üzerinde yerel bir adresten sunar.
+
+## Kurulum (Termux)
+
+```bash
+curl -sL https://raw.githubusercontent.com/yuzay26-del/tviptv/main/install.sh | bash
+```
+
+Açılışta otomatik başlaması için **Termux:Boot** uygulaması kurulu olmalı ve bir
+kez açılmış olmalı.
+
+## IPTV uygulamasına ekleme
+
+Uygulamaya (TiviMate, IPTV Smarters, OTT Navigator, Televizo…) **M3U URL** olarak:
+
+- TV'nin kendisinden: `http://127.0.0.1:8091/ulusal.m3u`
+- Ağdaki başka cihazdan: `http://<TV-IP>:8091/ulusal.m3u`
+
+Uygulamada "açılışta / periyodik listeyi güncelle" seçeneğini açın.
+
+## Otomatik işler
+
+| İş | Ne zaman |
+|---|---|
+| Liste yenileme + yayın kontrolü | açılışta (1 saatten eskiyse) ve her 6 saatte |
+| Betiğin kendini güncellemesi | açılışta ve her 24 saatte (`update_url`) |
+| Çökme sonrası yeniden başlama | 30 sn içinde |
+
+Güvenlik önlemleri: yeni betik indirilince önce derlenerek doğrulanır, eski sürüm
+`tviptv.py.bak` olarak saklanır. Ağ kesintisinde kanal sayısı %40'ın altına
+düşerse eski liste korunur. Geçici olarak açılmayan kanalın son çalışan adresi
+3 tur boyunca tutulur.
+
+## Komutlar
+
+```
+tviptv status | start | stop | restart | update | selfupdate | log | url
+```
+
+Web: `http://<TV-IP>:8091/status`, `http://<TV-IP>:8091/refresh`
+
+## Ayarlar — `~/.tviptv/config.json`
+
+- `sources`: ek açık M3U kaynakları
+- `extra_channels`: `[["Grup", "Görünen ad", "anahtar"]]` — anahtar, kanal adı
+  veya tvg-id'nin küçük harf, Türkçe karaktersiz, boşluksuz hali (ör. `showtv`)
+- `refresh_hours`, `port`, `epg_url`

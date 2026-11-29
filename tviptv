@@ -1,0 +1,44 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# tviptv baslatici: tviptv start|stop|restart|update|status|log|url
+DIR="$HOME/tviptv"
+DATA="$HOME/.tviptv"
+PID="$DATA/daemon.pid"
+mkdir -p "$DATA"
+
+running() { [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; }
+
+port() { python -c "import json;print(json.load(open('$DATA/config.json')).get('port',8091))" 2>/dev/null || echo 8091; }
+
+case "${1:-status}" in
+  start)
+    if running; then echo "zaten calisiyor (pid $(cat "$PID"))"; exit 0; fi
+    command -v termux-wake-lock >/dev/null && termux-wake-lock
+    # Kendi kendini yeniden baslatan dongu: cokerse 30 sn sonra tekrar
+    nohup setsid bash -c "while true; do python '$DIR/tviptv.py' daemon >>'$DATA/daemon.out' 2>&1; sleep 30; done" >/dev/null 2>&1 &
+    echo $! > "$PID"
+    echo "basladi: http://127.0.0.1:$(port)/ulusal.m3u"
+    ;;
+  stop)
+    if running; then
+      kill -- -"$(cat "$PID")" 2>/dev/null || kill "$(cat "$PID")"
+      pkill -f "tviptv.py daemon" 2>/dev/null
+      rm -f "$PID"; echo "durduruldu"
+    else
+      pkill -f "tviptv.py daemon" 2>/dev/null; echo "calismiyordu"
+    fi
+    ;;
+  restart) "$0" stop; sleep 1; "$0" start ;;
+  update)  curl -s "http://127.0.0.1:$(port)/refresh" || python "$DIR/tviptv.py" update ;;
+  selfupdate) python "$DIR/tviptv.py" selfupdate && "$0" restart ;;
+  status)
+    running && echo "daemon: calisiyor (pid $(cat "$PID"))" || echo "daemon: durmus"
+    python "$DIR/tviptv.py" status
+    ;;
+  log) tail -n "${2:-40}" "$DATA/tviptv.log" ;;
+  url)
+    ip=$(python -c "import socket;s=socket.socket(2,2);s.connect(('192.0.2.1',9));print(s.getsockname()[0])" 2>/dev/null)
+    echo "TV icinden : http://127.0.0.1:$(port)/ulusal.m3u"
+    if [ -n "$ip" ]; then echo "Agdan      : http://$ip:$(port)/ulusal.m3u"; fi
+    ;;
+  *) echo "kullanim: tviptv start|stop|restart|update|selfupdate|status|log|url" ;;
+esac
