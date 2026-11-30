@@ -27,7 +27,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, ".tviptv")
 WWW = os.path.join(DATA, "www")
@@ -124,6 +124,42 @@ CHANNELS = [
     ("Diğer", "TRT Arabi", ["trtarabi"]),
     ("Diğer", "TRT World", ["trtworld"]),
     ("Diğer", "Diyanet TV", ["diyanettv"]),
+    # v1.2: Antigravity karsilastirmasindan eklenenler
+    ("Genel", "TV4", ["tv4"]),
+    ("Genel", "Bi Kanal", ["bikanal"]),
+    ("Haber", "KRT TV", ["krt", "krttv"]),
+    ("Haber", "İlke TV", ["ilketv"]),
+    ("Haber", "GZT", ["gzt", "gzttv"]),
+    ("Haber", "Bengütürk", ["benguturk", "benguturktv"]),
+    ("Haber", "Ulusal Kanal", ["ulusalkanal"]),
+    ("Haber", "Lider Haber", ["liderhaber", "liderhabertv"]),
+    ("Ekonomi", "A Para", ["apara"]),
+    ("Spor", "beIN Sports Haber", ["beinsportshaber"]),
+    ("Spor", "Sports TV", ["sportstv"]),
+    ("Spor", "FB TV", ["fbtv"]),
+    ("Spor", "TJK TV 2", ["tjktv2"]),
+    ("Belgesel", "Vav TV", ["vavtv"]),
+    ("Belgesel", "Yaban TV", ["yabantv"]),
+    ("Belgesel", "Tarih TV", ["tarihtv"]),
+    ("Belgesel", "Agro TV", ["agrotv"]),
+    ("Çocuk", "TRT Genç", ["trtgenc"]),
+    ("Çocuk", "Spacetoon Türkiye", ["spacetoonturkey", "spacetoonturkiye", "spacetoon"]),
+    ("Müzik", "Power TV", ["powertv"]),
+    ("Müzik", "PowerTürk Akustik", ["powerturkakustik"]),
+    ("Müzik", "PowerTürk Slow", ["powerturkslow"]),
+    ("Müzik", "PowerTürk Taptaze", ["powerturktaptaze"]),
+    ("Müzik", "Number1 Türk", ["number1turk", "number1turktv"]),
+    ("Müzik", "Number1 Aşk", ["number1ask"]),
+    ("Müzik", "Number1 Damar", ["number1damar"]),
+    ("Müzik", "Number1 Dance", ["number1dance"]),
+    ("Müzik", "Kral TV", ["kraltv"]),
+    ("Müzik", "TMB TV", ["tmb", "tmbtv"]),
+    ("Müzik", "Tatlıses TV", ["tatlisestv"]),
+    # Ulusal kanallarin Avrupa yayinlari (ana kanalla karistirilmasin diye ayri)
+    ("Avrupa Yayınları", "Kanal 7 Avrupa", ["kanal7avrupa"]),
+    ("Avrupa Yayınları", "ATV Avrupa", ["atvavrupa"]),
+    ("Avrupa Yayınları", "Euro D", ["eurod"]),
+    ("Avrupa Yayınları", "Euro Star", ["eurostar"]),
 ]
 
 _lock = threading.Lock()
