@@ -30,6 +30,12 @@ Uygulamada "açılışta / periyodik listeyi güncelle" seçeneğini açın.
 | Betiğin kendini güncellemesi | açılışta ve her 24 saatte (`update_url`) |
 | Çökme sonrası yeniden başlama | 30 sn içinde |
 
+Kanal seçimi: kanal başına en fazla 4 aday adres denenir; HLS listesinde en yüksek
+çözünürlüklü alt liste seçilip ilk video parçası gerçekten indirilir. Çalışanlar
+arasından en yüksek çözünürlüklü, eşitse en hızlı açılan alınır. Dalgalı CDN'ler
+için her adres 4 kez denenir. Paralı/şifreli platformlar (beIN, S Sport, Exxen,
+Digiturk…) ve radyolar kaynakta görünse de alınmaz.
+
 Güvenlik önlemleri: yeni betik indirilince önce derlenerek doğrulanır, eski sürüm
 `tviptv.py.bak` olarak saklanır. Ağ kesintisinde kanal sayısı %40'ın altına
 düşerse eski liste korunur. Geçici olarak açılmayan kanalın son çalışan adresi
@@ -41,7 +47,7 @@ düşerse eski liste korunur. Geçici olarak açılmayan kanalın son çalışan
 tviptv status | start | stop | restart | update | selfupdate | log | url
 ```
 
-Web: `http://<TV-IP>:8091/status`, `http://<TV-IP>:8091/refresh`
+Web: `http://<TV-IP>:8091/` (özet), `/status` (JSON), `/refresh` (dakikada en fazla bir)
 
 ## Ayarlar — `~/.tviptv/config.json`
 

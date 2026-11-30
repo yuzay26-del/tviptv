@@ -27,7 +27,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, ".tviptv")
 WWW = os.path.join(DATA, "www")
@@ -43,6 +43,7 @@ DEFAULTS = {
     "selfupdate_hours": 24,      # betik guncelleme araligi
     "check_timeout": 7,          # yayin kontrol zaman asimi (sn)
     "check_workers": 8,
+    "max_candidates": 4,         # kanal basina denenecek en fazla yayin adresi
     "playlist_name": "ulusal.m3u",
     "sdcard_copy": True,         # ~/storage varsa Download klasorune de kopyala
     "epg_url": "",               # istege bagli XMLTV adresi
@@ -243,6 +244,36 @@ def keys_of(entry):
 
 # ------------------------------------------------------------------ m3u okuma
 ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
+RES_RE = re.compile(r"(2160|1440|1080|720|576|480|360)[pi]\b", re.I)
+HLS_RES_RE = re.compile(r"RESOLUTION=\d+x(\d+)", re.I)
+
+# Parali / sifreli platformlar ve istenmeyen icerik: kaynaklarda gorulse de alinmaz.
+BLOCKED = ("beinsports1", "beinsports2", "beinsports3", "beinsports4", "beinsports5",
+           "beinsportsmax", "beinmovies", "beinsportsturk", "ssport", "tivibuspor", "exxen",
+           "tabiispor", "dsmart", "digiturk", "smartspor", "sinematv", "sinema1001",
+           "moviesmart", "eurosport", "bbcearth", "bbcfirst", "nationalgeographic",
+           "viasat", "disneyjr", "babytv", "cartoonnetwork", "fxturkiye", "adult", "xxx",
+           "erotik")
+
+
+def is_blocked(entry):
+    n = norm(entry["name"])
+    if n.startswith("beinsportshaber"):   # acik yayin, istisna
+        return False
+    if entry["attrs"].get("radio", "").lower() == "true" or "radyo" in n:
+        return True
+    return any(b in n for b in BLOCKED)
+
+
+def split_extinf(line):
+    """Tirnak icindeki virgulleri atlayarak #EXTINF basligini ve adi ayir."""
+    q = False
+    for i, ch in enumerate(line):
+        if ch == '"':
+            q = not q
+        elif ch == "," and not q:
+            return line[:i], line[i + 1:]
+    return line, ""
 
 
 def parse_m3u(text):
@@ -252,8 +283,9 @@ def parse_m3u(text):
         if not line:
             continue
         if line.startswith("#EXTINF"):
-            head, _, name = line.partition(",")
-            cur = {"attrs": dict(ATTR_RE.findall(head)), "name": name.strip()}
+            head, name = split_extinf(line)
+            attrs = dict(ATTR_RE.findall(head))
+            cur = {"attrs": attrs, "name": name.strip() or attrs.get("tvg-name", "")}
             opts = []
         elif line.startswith("#EXTVLCOPT") or line.startswith("#KODIPROP"):
             opts.append(line)
@@ -281,44 +313,79 @@ def stream_headers(entry):
     return h
 
 
+def _first_uri(text, base):
+    for ln in text.splitlines():
+        ln = ln.strip()
+        if ln and not ln.startswith("#"):
+            return urllib.request.urljoin(base, ln)
+    return None
+
+
 def _probe(entry, timeout, verify):
+    """Yayini dogrula. Calisiyorsa tahmini dikey cozunurlugu (0 = bilinmiyor), degilse None."""
     hdr = stream_headers(entry)
-    st, final, data = fetch(entry["url"], timeout=timeout, limit=4096, headers=hdr, verify=verify)
+    st, final, data = fetch(entry["url"], timeout=timeout, limit=65536, headers=hdr, verify=verify)
     if st >= 400 or not data:
-        return False
-    if b"#EXTM3U" in data[:64]:
-        # ana liste ise ilk alt listeye / parcaya da bak
-        for ln in data.decode("utf-8", "ignore").splitlines():
+        return None
+    if b"#EXTM3U" not in data[:64]:
+        lower = data[:200].lower()
+        return None if (b"<html" in lower or b"<!doctype" in lower) else 0
+    text = data.decode("utf-8", "ignore")
+    res = 0
+    if "#EXT-X-STREAM-INF" in text:
+        # ana liste: en yuksek cozunurluklu alt listeyi sec
+        best, pending = None, 0
+        for ln in text.splitlines():
             ln = ln.strip()
-            if ln and not ln.startswith("#"):
-                sub = urllib.request.urljoin(final, ln)
-                st2, _, d2 = fetch(sub, timeout=timeout, limit=1024, headers=hdr, verify=verify)
-                return st2 < 400 and bool(d2)
-        return False
-    lower = data[:200].lower()
-    return b"<html" not in lower and b"<!doctype" not in lower
+            if ln.startswith("#EXT-X-STREAM-INF"):
+                m = HLS_RES_RE.search(ln)
+                pending = int(m.group(1)) if m else 0
+            elif ln and not ln.startswith("#"):
+                if best is None or pending > res:
+                    best, res = urllib.request.urljoin(final, ln), pending
+                pending = 0
+        if not best:
+            return None
+        st, final, data = fetch(best, timeout=timeout, limit=65536, headers=hdr, verify=verify)
+        if st >= 400 or b"#EXTM3U" not in data[:64]:
+            return None
+        text = data.decode("utf-8", "ignore")
+    # medya listesi: ilk video parcasinin gercekten indiginden emin ol
+    seg = _first_uri(text, final)
+    if not seg:
+        return None
+    h2 = dict(hdr)
+    h2["Range"] = "bytes=0-2047"
+    st, _, d = fetch(seg, timeout=timeout, limit=2048, headers=h2, verify=verify)
+    return res if st < 400 and d else None
 
 
 def is_alive(entry, timeout, tries=4):
+    """(calisiyor_mu, cozunurluk, gecikme_ms). Dalgali CDN'ler icin tekrar dener."""
     if not entry["url"].startswith("http"):
-        return False
+        return False, 0, 0
     verify = True
     for n in range(tries):
+        t0 = time.time()
         try:
-            return _probe(entry, timeout, verify)
+            res = _probe(entry, timeout, verify)
+            if res is None:
+                return False, 0, 0
+            m = RES_RE.search(entry["name"])
+            return True, max(res, int(m.group(1)) if m else 0), int((time.time() - t0) * 1000)
         except urllib.error.HTTPError as e:
-            if e.code in (401, 403, 404, 410):
-                return False       # kalici hata, tekrar deneme
+            if e.code in (401, 403, 404, 410, 421):
+                return False, 0, 0     # kalici hata, tekrar deneme
         except urllib.error.URLError as e:
             if isinstance(e.reason, ssl.SSLError) and verify:
-                verify = False     # oynaticilar genelde sertifikaya takilmaz
+                verify = False         # oynaticilar genelde sertifikaya takilmaz
                 continue
             if "Name or service" in str(e.reason) or "No address" in str(e.reason):
-                return False
+                return False, 0, 0
         except Exception:
             pass
         time.sleep(1 + n)
-    return False
+    return False, 0, 0
 
 
 # ------------------------------------------------------------ liste uretimi
@@ -335,7 +402,7 @@ def build(c, last_good):
     ok_sources = 0
     for src in c["sources"]:
         try:
-            _, _, data = fetch(src)
+            _, _, data = fetch(src, limit=8 * 1024 * 1024)   # bozuk/dev kaynaga karsi sinir
             entries = parse_m3u(data.decode("utf-8", "ignore"))
             ok_sources += 1
         except Exception as e:
@@ -343,6 +410,8 @@ def build(c, last_good):
             continue
         hit = 0
         for e in entries:
+            if is_blocked(e):
+                continue
             idx = next((key_to_idx[k] for k in keys_of(e) if k in key_to_idx), None)
             if idx is not None and (idx, e["url"]) not in seen_urls:
                 seen_urls.add((idx, e["url"]))
@@ -352,12 +421,15 @@ def build(c, last_good):
     if not ok_sources:
         raise RuntimeError("hicbir kaynak indirilemedi")
 
-    # her kanal icin adaylari sirayla dene, ilk calisani al
+    # her kanalin adaylarini (en fazla max_candidates) dene; calisanlar arasindan
+    # en yuksek cozunurluklu, esitse en hizli acilani sec
     def pick(i):
-        for e in cands[i]:
-            if is_alive(e, c["check_timeout"]):
-                return i, e
-        return i, None
+        best = None
+        for e in cands[i][:int(c["max_candidates"])]:
+            ok, res, ms = is_alive(e, c["check_timeout"])
+            if ok and (best is None or (-res, ms) < (-best[1], best[2])):
+                best = (e, res, ms)
+        return i, best[0] if best else None
 
     chosen = {}
     with cf.ThreadPoolExecutor(max_workers=c["check_workers"]) as ex:
@@ -420,7 +492,13 @@ def update():
                     f.write(text)
             except OSError as e:
                 log("sdcard kopyasi yazilamadi: %s" % e)
+        groups = {}
+        for ln in text.splitlines():
+            m = re.search(r'group-title="([^"]*)"', ln)
+            if m:
+                groups[m.group(1)] = groups.get(m.group(1), 0) + 1
         state.update({"count": count, "missing": missing, "updated": time.time(), "last_good": good,
+                      "groups": groups,
                       "last_try": time.time(), "took": round(took)})
         save_json(STATE_FILE, state)
         log("hazir: %d kanal (%d sn). Bulunamayan: %s" % (count, took, ", ".join(missing) or "-"))
@@ -479,24 +557,40 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return "audio/x-mpegurl; charset=utf-8"
         return super().guess_type(path)
 
+    last_refresh = [0.0]
+
     def do_GET(self):
         p = self.path.split("?")[0]
         if p == "/refresh":
+            with _lock:
+                if time.time() - Handler.last_refresh[0] < 60:
+                    return self._text("en fazla dakikada bir yenilenebilir\n", 429)
+                Handler.last_refresh[0] = time.time()
             threading.Thread(target=update, daemon=True).start()
-            return self._text("guncelleme baslatildi\n")
-        if p in ("/", "/status"):
-            s = load_json(STATE_FILE, {})
+            return self._text("guncelleme baslatildi\n", 202)
+        s = load_json(STATE_FILE, {})
+        if p in ("/status", "/status.json", "/health"):
+            info = {"version": VERSION, "playlist": "/" + conf()["playlist_name"],
+                    "channel_count": s.get("count", 0), "groups": s.get("groups", {}),
+                    "updated": s.get("updated"), "last_try": s.get("last_try"),
+                    "took_seconds": s.get("took"), "missing": s.get("missing", []),
+                    "refreshing": _busy.locked()}
+            return self._text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", 200,
+                              "application/json; charset=utf-8")
+        if p == "/":
             name = conf()["playlist_name"]
             when = time.strftime("%d.%m.%Y %H:%M", time.localtime(s["updated"])) if s.get("updated") else "-"
+            groups = ", ".join("%s %d" % kv for kv in s.get("groups", {}).items()) or "-"
             return self._text(
-                "tviptv v%s\nListe: /%s\nKanal: %s\nSon guncelleme: %s\nBulunamayan: %s\n/refresh ile yenile\n"
-                % (VERSION, name, s.get("count", 0), when, ", ".join(s.get("missing", [])) or "-"))
+                "tviptv v%s\nListe: /%s\nKanal: %s (%s)\nSon guncelleme: %s\nBulunamayan: %s\n"
+                "/status (JSON), /refresh (yenile)\n"
+                % (VERSION, name, s.get("count", 0), groups, when, ", ".join(s.get("missing", [])) or "-"))
         return super().do_GET()
 
-    def _text(self, t):
+    def _text(self, t, code=200, ctype="text/plain; charset=utf-8"):
         b = t.encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
