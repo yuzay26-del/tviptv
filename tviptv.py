@@ -27,7 +27,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, ".tviptv")
 WWW = os.path.join(DATA, "www")
@@ -54,6 +54,16 @@ DEFAULTS = {
         "https://iptv-org.github.io/iptv/languages/tur.m3u",
     ],
     "extra_channels": [],        # [["Grup", "Ad", "anahtar1", "anahtar2"], ...]
+    # Dunya listesi: herkese acik paylasilan tum ulkelerin ucretsiz yayinlari (ayri dosya)
+    "world_enabled": True,
+    "world_playlist": "dunya.m3u",
+    "world_refresh_hours": 168,  # haftada bir tam tarama
+    "world_workers": 16,
+    "world_timeout": 6,
+    "world_sources": [
+        "https://iptv-org.github.io/iptv/index.country.m3u",
+        "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
+    ],
 }
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -165,6 +175,9 @@ CHANNELS = [
 
 _lock = threading.Lock()
 _busy = threading.Lock()
+_world_busy = threading.Lock()
+WORLD_STATE = os.path.join(DATA, "world.json")
+_world_progress = {"checked": 0, "total": 0, "alive": 0}
 
 
 # --------------------------------------------------------------- yardimcilar
@@ -511,6 +524,141 @@ def update():
 
 
 # ------------------------------------------------------- kendini guncelleme
+# ------------------------------------------------------------- dunya listesi
+def _quick_alive(entry, timeout):
+    """Hafif kontrol (~10 KB): liste/akis aciliyor mu. 13 bin adresi haftada bir taramak icin."""
+    hdr = stream_headers(entry)
+    url = entry["url"]
+    if not url.startswith("http"):
+        return False
+    for attempt in range(2):
+        verify = True
+        try:
+            try:
+                st, final, data = fetch(url, timeout=timeout, limit=16384, headers=hdr, verify=verify)
+            except urllib.error.URLError as e:
+                if isinstance(e.reason, ssl.SSLError):
+                    st, final, data = fetch(url, timeout=timeout, limit=16384, headers=hdr, verify=False)
+                    verify = False
+                else:
+                    raise
+            if st >= 400 or not data:
+                return False
+            if b"#EXTM3U" not in data[:64]:
+                low = data[:200].lower()
+                return b"<html" not in low and b"<!doctype" not in low
+            text = data.decode("utf-8", "ignore")
+            if "#EXT-X-STREAM-INF" in text:
+                sub = _first_uri(text, final)
+                if not sub:
+                    return False
+                st, _, d2 = fetch(sub, timeout=timeout, limit=16384, headers=hdr, verify=verify)
+                return st < 400 and b"#EXTM3U" in d2[:64]
+            return "#EXTINF" in text
+        except urllib.error.HTTPError:
+            return False
+        except Exception:
+            if attempt == 0:
+                time.sleep(1)
+    return False
+
+
+def build_world(c):
+    """Tum kaynaklardaki ulke kanallarini toplar, ulusal listede olanlari atlar, calisanlari yazar."""
+    if not _world_busy.acquire(blocking=False):
+        log("dunya taramasi zaten calisiyor")
+        return False
+    try:
+        started = time.time()
+        national = set()
+        try:
+            with open(os.path.join(WWW, c["playlist_name"]), encoding="utf-8") as f:
+                national = {ln.strip() for ln in f if ln.startswith("http")}
+        except OSError:
+            pass
+        seen, cands, blocked = set(national), [], 0
+        for src in c["world_sources"]:
+            try:
+                _, _, data = fetch(src, limit=16 * 1024 * 1024, timeout=60)
+                entries = parse_m3u(data.decode("utf-8", "ignore"))
+            except Exception as e:
+                log("dunya kaynagi alinamadi: %s (%s)" % (src, e))
+                continue
+            n = 0
+            for e in entries:
+                if e["url"] in seen:
+                    continue
+                seen.add(e["url"])
+                if is_blocked(e):
+                    blocked += 1
+                    continue
+                cands.append(e)
+                n += 1
+            log("dunya kaynagi: %s -> %d kayit, %d yeni aday" % (src, len(entries), n))
+        if not cands:
+            return False
+        _world_progress.update({"checked": 0, "total": len(cands), "alive": 0})
+        log("dunya taramasi: %d aday kontrol ediliyor (%d is parcacigi)" % (len(cands), c["world_workers"]))
+        alive = []
+
+        def check(e):
+            ok = _quick_alive(e, c["world_timeout"])
+            _world_progress["checked"] += 1
+            if ok:
+                _world_progress["alive"] += 1
+            if _world_progress["checked"] % 1000 == 0:
+                log("dunya: %d/%d kontrol, %d calisiyor" % (_world_progress["checked"], len(cands), _world_progress["alive"]))
+            return e if ok else None
+
+        with cf.ThreadPoolExecutor(max_workers=int(c["world_workers"])) as ex:
+            for r in ex.map(check, cands):
+                if r is not None:
+                    alive.append(r)
+        prev = load_json(WORLD_STATE, {}).get("count", 0)
+        if prev and len(alive) < prev * 0.4:
+            log("dunya: yalnizca %d calisiyor (onceki %d) - eski liste korundu" % (len(alive), prev))
+            return False
+
+        def country(e):
+            g = e["attrs"].get("group-title", "").strip()
+            return g if g and g.lower() not in ("undefined", "") else "Undefined"
+
+        alive.sort(key=lambda e: (country(e).lower(), e["name"].lower()))
+        lines, countries = ["#EXTM3U"], {}
+        for e in alive:
+            a = e["attrs"]
+            g = country(e)
+            countries[g] = countries.get(g, 0) + 1
+            name = re.sub(r"\s*\[[^\]]*\]|\s*Ⓖ|\s*Ⓢ|\s*Ⓨ", "", e["name"]).strip()
+            attrs = 'tvg-id="%s" tvg-name="%s" tvg-logo="%s" group-title="%s"' % (
+                a.get("tvg-id", ""), name.replace('"', "'"), a.get("tvg-logo", ""), g)
+            if a.get("tvg-country"):
+                attrs += ' tvg-country="%s"' % a["tvg-country"]
+            lines.append("#EXTINF:-1 %s,%s" % (attrs, name))
+            lines.extend(e.get("opts", []))
+            lines.append(e["url"])
+        out = os.path.join(WWW, c["world_playlist"])
+        with open(out + ".tmp", "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(out + ".tmp", out)
+        took = time.time() - started
+        save_json(WORLD_STATE, {"count": len(alive), "candidates": len(cands), "blocked": blocked,
+                                "countries": countries, "updated": time.time(), "took": round(took)})
+        log("dunya hazir: %d/%d kanal calisiyor, %d ulke (%d dk)" % (len(alive), len(cands), len(countries), took / 60))
+        return True
+    except Exception as e:
+        log("dunya hatasi: %s" % e)
+        return False
+    finally:
+        _world_busy.release()
+
+
+def world_due(c):
+    s = load_json(WORLD_STATE, {})
+    return c.get("world_enabled") and (not os.path.exists(os.path.join(WWW, c["world_playlist"]))
+                                       or time.time() - s.get("updated", 0) > c["world_refresh_hours"] * 3600)
+
+
 def selfupdate():
     """Yeni surum varsa indirir, dogrular, yerine yazar. Degistiyse True."""
     url = conf().get("update_url")
@@ -523,6 +671,14 @@ def selfupdate():
         new = new.replace(b"\r\n", b"\n")
         if hashlib.sha256(new).digest() == hashlib.sha256(old).digest():
             log("betik guncel (v%s)" % VERSION)
+            return False
+        # Yalnizca daha yeni surume gec: yerelde elle kurulan yeni surumu asla eskisiyle ezme.
+        mv = re.search(rb'VERSION = "([^"]+)"', new)
+        remote = mv.group(1).decode() if mv else "0"
+        def ver(s):
+            return tuple(int(x) for x in re.findall(r"\d+", s)[:3])
+        if ver(remote) <= ver(VERSION):
+            log("betik guncel (yerel v%s, uzak v%s)" % (VERSION, remote))
             return False
         compile(new, SELF, "exec")  # bozuk dosyayi asla yazma
         if b"def selfupdate" not in new:
@@ -575,6 +731,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     "updated": s.get("updated"), "last_try": s.get("last_try"),
                     "took_seconds": s.get("took"), "missing": s.get("missing", []),
                     "refreshing": _busy.locked()}
+            w = load_json(WORLD_STATE, {})
+            info["world"] = {"playlist": "/" + conf()["world_playlist"], "channel_count": w.get("count", 0),
+                             "candidates": w.get("candidates", 0), "country_count": len(w.get("countries", {})),
+                             "countries": w.get("countries", {}), "updated": w.get("updated"),
+                             "took_seconds": w.get("took"), "scanning": _world_busy.locked(),
+                             "progress": dict(_world_progress) if _world_busy.locked() else None}
             return self._text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", 200,
                               "application/json; charset=utf-8")
         if p == "/":
@@ -622,6 +784,8 @@ def daemon():
     last_list = time.time()
     fails = 0
     while True:
+        if world_due(conf()) and not _world_busy.locked():
+            threading.Thread(target=build_world, args=(conf(),), daemon=True).start()
         time.sleep(60)
         c = conf()
         if time.time() - last_self > c["selfupdate_hours"] * 3600:
@@ -646,6 +810,8 @@ def main():
         sys.exit(0 if update() else 1)
     elif cmd == "selfupdate":
         selfupdate()
+    elif cmd == "world":
+        sys.exit(0 if build_world(conf()) else 1)
     elif cmd == "status":
         s = load_json(STATE_FILE, {})
         print("tviptv v%s | kanal: %s | bulunamayan: %s" % (VERSION, s.get("count", 0), ", ".join(s.get("missing", [])) or "-"))

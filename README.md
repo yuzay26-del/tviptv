@@ -41,6 +41,14 @@ Güvenlik önlemleri: yeni betik indirilince önce derlenerek doğrulanır, eski
 düşerse eski liste korunur. Geçici olarak açılmayan kanalın son çalışan adresi
 3 tur boyunca tutulur.
 
+## Dünya listesi (v1.4)
+
+`http://<TV-IP>:8091/dunya.m3u` — iptv-org (ülkelere göre) ve Free-TV dünya listelerindeki
+~12.800 herkese açık ücretsiz yayın taranır; açılanlar ülke gruplarıyla yazılır. Ulusal listede
+olanlar tekrar edilmez, paralı platformlar ve radyolar alınmaz. Tarama arka planda haftada bir
+yapılır (kanal başına ~10 KB, 16 iş parçacığı). Elle başlatmak: `python ~/tviptv/tviptv.py world`.
+Durum: `/status` içindeki `world` bölümü (ilerleme dahil).
+
 ## Komutlar
 
 ```
