@@ -1,8 +1,8 @@
 {
-  "versionCode": 9,
-  "versionName": "1.7.1",
-  "url": "https://raw.githubusercontent.com/yuzay26-del/tviptv/main/apk/UlusalTV-1.7.1.apk",
-  "sha256": "6899dc78fa29d8399c9c7019271578f6589683d1eb5315578ac0aef213cf5ebd",
-  "notes": "Otomatik guncelleme testi",
+  "versionCode": 11,
+  "versionName": "1.7.3",
+  "url": "https://raw.githubusercontent.com/yuzay26-del/tviptv/main/apk/UlusalTV-1.7.3.apk",
+  "sha256": "094320504bbcec6d45089f9bfad7a2147d1fbf38244808fd9b2c7c773b396d85",
+  "notes": "Acilis/guncellemede arka plan islerini kur",
   "date": "2026-12-04"
 }
