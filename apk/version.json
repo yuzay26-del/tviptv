@@ -1,8 +1,8 @@
 {
-  "versionCode": 14,
-  "versionName": "1.7.6",
-  "url": "https://raw.githubusercontent.com/yuzay26-del/tviptv/main/apk/UlusalTV-1.7.6.apk",
-  "sha256": "e28503d4d11b0459784aff80ff9f020c86b028ef6b82761f95fa88e22cdfe3d7",
-  "notes": "Onaysiz guncelleme izni (UPDATE_PACKAGES_WITHOUT_USER_ACTION)",
+  "versionCode": 15,
+  "versionName": "1.8.0",
+  "url": "https://raw.githubusercontent.com/yuzay26-del/tviptv/main/apk/UlusalTV-1.8.0.apk",
+  "sha256": "b3685df4940690490d44f9470d98317a98a0b555ffe98db7fdff299deeacafad",
+  "notes": "Dokunmatik: basılı tut+kaydır ses/parlaklık, tek dokunuş bilgi kapat, çift dokunuş gruplu menü",
   "date": "2026-12-04"
 }
