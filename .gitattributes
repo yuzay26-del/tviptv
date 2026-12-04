@@ -1,1 +1,4 @@
 * text eol=lf
+*.apk binary
+*.png binary
+*.jks binary
