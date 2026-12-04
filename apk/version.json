@@ -1,8 +1,8 @@
 {
-  "versionCode": 11,
-  "versionName": "1.7.3",
-  "url": "https://raw.githubusercontent.com/yuzay26-del/tviptv/main/apk/UlusalTV-1.7.3.apk",
-  "sha256": "094320504bbcec6d45089f9bfad7a2147d1fbf38244808fd9b2c7c773b396d85",
-  "notes": "Acilis/guncellemede arka plan islerini kur",
+  "versionCode": 12,
+  "versionName": "1.7.4",
+  "url": "https://raw.githubusercontent.com/yuzay26-del/tviptv/main/apk/UlusalTV-1.7.4.apk",
+  "sha256": "b02a99dc968b20d8f3ad5d06cc78a0b0e05092a6057f851b6e23ced4f901aec3",
+  "notes": "Ilk guncelleme onayi on planda soruluyor",
   "date": "2026-12-04"
 }
