@@ -27,7 +27,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, ".tviptv")
 WWW = os.path.join(DATA, "www")
@@ -215,6 +215,7 @@ def conf():
     return c
 
 
+_VERIFY = ssl.create_default_context()
 _NOVERIFY = ssl.create_default_context()
 _NOVERIFY.check_hostname = False
 _NOVERIFY.verify_mode = ssl.CERT_NONE
@@ -224,7 +225,7 @@ def fetch(url, timeout=25, limit=None, headers=None, verify=True):
     h = {"User-Agent": UA}
     h.update(headers or {})
     req = urllib.request.Request(url, headers=h)
-    ctx = None if verify else _NOVERIFY
+    ctx = _VERIFY if verify else _NOVERIFY
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
         data = r.read(limit) if limit else r.read()
         return r.status, r.geturl(), data
@@ -370,7 +371,9 @@ def _probe(entry, timeout, verify):
     h2 = dict(hdr)
     h2["Range"] = "bytes=0-2047"
     st, _, d = fetch(seg, timeout=timeout, limit=2048, headers=h2, verify=verify)
-    return res if st < 400 and d else None
+    if st >= 400 or not d or re.search(br"<(?:html|!doctype)", d[:200], re.I):
+        return None
+    return res
 
 
 def is_alive(entry, timeout, tries=4):
@@ -397,7 +400,8 @@ def is_alive(entry, timeout, tries=4):
                 return False, 0, 0
         except Exception:
             pass
-        time.sleep(1 + n)
+        if n + 1 < tries:
+            time.sleep(1 + n)
     return False, 0, 0
 
 
@@ -489,7 +493,7 @@ def update():
         text, count, missing, took, good = build(c, state.get("last_good", {}))
         prev = state.get("count", 0)
         # ag kesintisinde iyi listeyi bozma
-        if prev and count < prev * 0.4:
+        if not count or count < prev * 0.4:
             log("yalnizca %d kanal calisiyor (onceki %d) - eski liste korundu" % (count, prev))
             state["last_try"] = time.time()
             save_json(STATE_FILE, state)
@@ -563,6 +567,25 @@ def _quick_alive(entry, timeout):
     return False
 
 
+def _scan_world(cands, workers, timeout):
+    # Yavas adresleri beklerken kuyrugu doldur, tum listeyi birden gonderme.
+    entries = iter(enumerate(cands))
+    with cf.ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = {}
+        while True:
+            while len(pending) < 2 * workers:
+                item = next(entries, None)
+                if item is None:
+                    break
+                index, entry = item
+                pending[pool.submit(_quick_alive, entry, timeout)] = index
+            if not pending:
+                return
+            done, _ = cf.wait(pending, return_when=cf.FIRST_COMPLETED)
+            for future in done:
+                yield pending.pop(future), future.result()
+
+
 def build_world(c):
     """Tum kaynaklardaki ulke kanallarini toplar, ulusal listede olanlari atlar, calisanlari yazar."""
     if not _world_busy.acquire(blocking=False):
@@ -601,21 +624,17 @@ def build_world(c):
         log("dunya taramasi: %d aday kontrol ediliyor (%d is parcacigi)" % (len(cands), c["world_workers"]))
         alive = []
 
-        def check(e):
-            ok = _quick_alive(e, c["world_timeout"])
-            _world_progress["checked"] += 1
+        workers = int(c["world_workers"])
+        for index, ok in _scan_world(cands, workers, c["world_timeout"]):
             if ok:
-                _world_progress["alive"] += 1
+                alive.append(index)
+            _world_progress["checked"] += 1
+            _world_progress["alive"] = len(alive)
             if _world_progress["checked"] % 1000 == 0:
-                log("dunya: %d/%d kontrol, %d calisiyor" % (_world_progress["checked"], len(cands), _world_progress["alive"]))
-            return e if ok else None
-
-        with cf.ThreadPoolExecutor(max_workers=int(c["world_workers"])) as ex:
-            for r in ex.map(check, cands):
-                if r is not None:
-                    alive.append(r)
+                log("dunya: %d/%d kontrol, %d calisiyor" % (_world_progress["checked"], len(cands), len(alive)))
+        alive = [cands[i] for i in sorted(alive)]
         prev = load_json(WORLD_STATE, {}).get("count", 0)
-        if prev and len(alive) < prev * 0.4:
+        if not alive or len(alive) < prev * 0.4:
             log("dunya: yalnizca %d calisiyor (onceki %d) - eski liste korundu" % (len(alive), prev))
             return False
 
@@ -724,6 +743,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 Handler.last_refresh[0] = time.time()
             threading.Thread(target=update, daemon=True).start()
             return self._text("guncelleme baslatildi\n", 202)
+        if p not in ("/", "/status", "/status.json", "/health"):
+            return super().do_GET()
         s = load_json(STATE_FILE, {})
         if p in ("/status", "/status.json", "/health"):
             info = {"version": VERSION, "playlist": "/" + conf()["playlist_name"],
@@ -778,14 +799,14 @@ def daemon():
         srv.server_close()
         os.execv(sys.executable, [sys.executable, SELF, "daemon"])
     last_self = time.time()
+    fails = 0
     if not os.path.exists(os.path.join(WWW, c["playlist_name"])) or \
             time.time() - state.get("updated", 0) > 3600:
-        update()
+        fails = 0 if update() else 1
     last_list = time.time()
-    fails = 0
     while True:
-        if world_due(conf()) and not _world_busy.locked():
-            threading.Thread(target=build_world, args=(conf(),), daemon=True).start()
+        if world_due(c) and not _world_busy.locked():
+            threading.Thread(target=build_world, args=(c,), daemon=True).start()
         time.sleep(60)
         c = conf()
         if time.time() - last_self > c["selfupdate_hours"] * 3600:
